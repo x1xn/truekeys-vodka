@@ -582,9 +582,15 @@ mod game {
         // The cursor: kept in the window, out while a menu is up, back when it closes (confine.rs);
         // the arrow over the game's picture.
         crate::confine::before(hwnd, msg, wparam, lparam);
-        if msg == host::os::WM_SETCURSOR && lparam & 0xFFFF == 1 && crate::confine::WANT_OUT.load(Ordering::Relaxed) {
+        if msg == host::os::WM_SETCURSOR && lparam & 0xFFFF == 1 && host::os::in_front(hwnd) {
             crate::confine::after(hwnd, msg);
-            host::os::cursor_arrow();
+            if crate::confine::WANT_OUT.load(Ordering::Relaxed) {
+                host::os::cursor_arrow();
+            } else {
+                // Hosts with their mouse module disabled leave the class cursor visible.
+                // Handle WM_SETCURSOR ourselves, without changing ShowCursor's counter.
+                host::os::cursor_hide();
+            }
             return 1;
         }
         if msg == camera::WM_INPUT {
@@ -650,6 +656,11 @@ mod game {
                 OLD_WNDPROC.store(prev, Ordering::Release);
                 HOOKED_HWND.store(hwnd as isize, Ordering::Release);
                 host::os::set_window_long_ptr(hwnd, host::os::GWLP_WNDPROC, wheel_wndproc as *const () as isize);
+                if host::os::register_raw_mouse(hwnd) {
+                    host::log::line(format_args!("MOUSE raw input registered on TrueKeys window {:#x}", hwnd as usize));
+                } else {
+                    host::log::line(format_args!("MOUSE raw input registration failed on window {:#x}", hwnd as usize));
+                }
                 HOOK_NOTE.store(hwnd as isize, Ordering::Release);
             }
         }
@@ -2687,7 +2698,7 @@ mod game {
                 if dx != 0 || dy != 0 {
                     let deg = 180.0 / core::f32::consts::PI / 1000.0;
                     let l = alloc::format!(
-                        "MOUSE 1s (native): counts {dx:+},{dy:+} | turned heading {:+.1}° pitch {:+.1}° | camera look updates {calls}",
+                        "MOUSE 1s (native): counts {dx:+},{dy:+} | turned heading {:+.1}В° pitch {:+.1}В° | camera look updates {calls}",
                         h as f32 * deg,
                         p as f32 * deg
                     );
@@ -2705,7 +2716,7 @@ mod game {
                 k.log.line(&l);
                 let deg = 180.0 / core::f32::consts::PI;
                 let l = alloc::format!(
-                    "MOUSE 1s ({}): counts {:+.0},{:+.0} | asked heading {:+.1}° pitch {:+.1}° | camera moved {:+.1}° / {:+.1}° | raw events {}",
+                    "MOUSE 1s ({}): counts {:+.0},{:+.0} | asked heading {:+.1}В° pitch {:+.1}В° | camera moved {:+.1}В° / {:+.1}В° | raw events {}",
                     k.cfg.mouse.camera.name(),
                     s[0], s[1], s[2] * deg, s[3] * deg, s[4] * deg, s[5] * deg,
                     camera::raw_events()

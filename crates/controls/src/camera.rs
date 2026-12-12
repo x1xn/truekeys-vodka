@@ -1,7 +1,7 @@
 //! The mouse turns the camera through the game's own camera requests, not a pretend stick.
 //!
-//! **Movement in.** The host registers raw mouse input for the game's window. The plug-in's
-//! window subclass (also used for the wheel) sees the same `WM_INPUT` messages first and reads
+//! **Movement in.** The plug-in registers foreground raw mouse input for its hooked window,
+//! even when the host's mouse module is off. Its subclass (also used for the wheel) sees `WM_INPUT` and reads
 //! them with `GetRawInputData` (resolved from user32, or win32u). Only relative movement counts.
 //! The host must not also turn the mouse into a controller stick.
 //!

@@ -15,6 +15,7 @@ static GET_WINDOW_THREAD_PROCESS_ID: Lazy = Lazy::new("user32.dll", "GetWindowTh
 static GET_WINDOW_LONG_PTR_W: Lazy = Lazy::new("user32.dll", "GetWindowLongPtrW");
 static SET_WINDOW_LONG_PTR_W: Lazy = Lazy::new("user32.dll", "SetWindowLongPtrW");
 static CALL_WINDOW_PROC_W: Lazy = Lazy::new("user32.dll", "CallWindowProcW");
+static REGISTER_RAW_INPUT_DEVICES: Lazy = Lazy::new("user32.dll", "RegisterRawInputDevices");
 static GET_CURRENT_PROCESS_ID: Lazy = Lazy::new("kernel32.dll", "GetCurrentProcessId");
 static GET_CURSOR_POS: Lazy = Lazy::new("user32.dll", "GetCursorPos");
 static GET_CURSOR_INFO: Lazy = Lazy::new("user32.dll", "GetCursorInfo");
@@ -30,6 +31,82 @@ static IS_ICONIC: Lazy = Lazy::new("user32.dll", "IsIconic");
 static SET_THREAD_DPI_AWARENESS_CONTEXT: Lazy = Lazy::new("user32.dll", "SetThreadDpiAwarenessContext");
 static READ_PROCESS_MEMORY: Lazy = Lazy::new("kernel32.dll", "ReadProcessMemory");
 static GET_CURRENT_PROCESS: Lazy = Lazy::new("kernel32.dll", "GetCurrentProcess");
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawMouseDevice {
+    usage_page: u16,
+    usage: u16,
+    flags: u32,
+    target: Hwnd,
+}
+
+/// Deliver foreground mouse WM_INPUT to the window subclass even when the host's mouse
+/// module is disabled. Flags zero preserve normal clicks/wheel and do not capture background input.
+pub fn register_raw_mouse(hwnd: Hwnd) -> bool {
+    let f = REGISTER_RAW_INPUT_DEVICES.get();
+    if f == 0 || hwnd.is_null() {
+        return false;
+    }
+    let device = RawMouseDevice { usage_page: 1, usage: 2, flags: 0, target: hwnd };
+    // SAFETY: RegisterRawInputDevices' documented signature and native RAWINPUTDEVICE layout.
+    unsafe {
+        core::mem::transmute::<usize, extern "system" fn(*const RawMouseDevice, u32, u32) -> i32>(f)(
+            &device, 1, core::mem::size_of::<RawMouseDevice>() as u32,
+        ) != 0
+    }
+}
+
+#[cfg(all(test, windows))]
+mod raw_mouse_tests {
+    use super::*;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32,
+            x: i32, y: i32, width: i32, height: i32, parent: Hwnd,
+            menu: Hwnd, instance: Hwnd, param: *mut c_void) -> Hwnd;
+        fn GetRegisteredRawInputDevices(devices: *mut RawMouseDevice, count: *mut u32, size: u32) -> u32;
+        fn DestroyWindow(hwnd: Hwnd) -> i32;
+        fn GetCursor() -> Hwnd;
+        fn SetCursor(cursor: Hwnd) -> Hwnd;
+    }
+
+    #[test]
+    fn registers_mouse_without_host_and_keeps_legacy_input() {
+        // A message-only window in this test process; no visible window or user input.
+        let class = [83u16, 84, 65, 84, 73, 67, 0]; // STATIC
+        let null = core::ptr::null_mut();
+        let hwnd = unsafe { CreateWindowExW(0, class.as_ptr(), core::ptr::null(), 0,
+            0, 0, 0, 0, -3isize as Hwnd, null, null, null) };
+        assert!(!hwnd.is_null());
+        assert!(!register_raw_mouse(null));
+        assert!(register_raw_mouse(hwnd));
+        let empty = RawMouseDevice { usage_page: 0, usage: 0, flags: 0, target: null };
+        let mut devices = [empty; 16];
+        let mut count = devices.len() as u32;
+        let got = unsafe { GetRegisteredRawInputDevices(devices.as_mut_ptr(), &mut count,
+            core::mem::size_of::<RawMouseDevice>() as u32) };
+        assert_ne!(got, u32::MAX);
+        let mouse = devices[..got as usize].iter().find(|d| d.usage_page == 1 && d.usage == 2)
+            .expect("mouse must be registered without a host registration");
+        assert_eq!(mouse.target, hwnd);
+        assert_eq!(mouse.flags, 0, "keep legacy clicks and foreground-only input");
+        assert_ne!(unsafe { DestroyWindow(hwnd) }, 0);
+    }
+
+    #[test]
+    fn gameplay_cursor_can_hide_and_menu_arrow_can_return() {
+        let previous = unsafe { GetCursor() };
+        cursor_arrow();
+        assert!(!unsafe { GetCursor() }.is_null());
+        cursor_hide();
+        assert!(unsafe { GetCursor() }.is_null());
+        cursor_arrow();
+        assert!(!unsafe { GetCursor() }.is_null());
+        unsafe { SetCursor(previous) };
+    }
+}
 
 /// A loaded module's base, by file name (case-insensitive).
 ///
@@ -230,6 +307,15 @@ pub fn cursor_back(hwnd: Hwnd, pin: bool) {
             // SAFETY: ShowCursor's documented signature.
             unsafe { core::mem::transmute::<usize, extern "system" fn(i32) -> i32>(show)(0) };
         }
+    }
+}
+
+/// Hide the cursor on WM_SETCURSOR without changing the thread's ShowCursor count.
+pub fn cursor_hide() {
+    let set = SET_CURSOR.get();
+    if set != 0 {
+        // SAFETY: SetCursor accepts NULL to hide the cursor for this window's thread.
+        unsafe { core::mem::transmute::<usize, extern "system" fn(Hwnd) -> Hwnd>(set)(core::ptr::null_mut()) };
     }
 }
 

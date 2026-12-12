@@ -1,0 +1,17 @@
+{
+  "version": "0.4.0-vodka.1",
+  "baseCommit": "7fed5c49958c45b0df638ad44bdabe53064a2ed7",
+  "checks": {
+    "controls": 89,
+    "host": 4,
+    "runtime": 33,
+    "installer": 17,
+    "pythonPatcher": 5,
+    "fixture": "install, status, reinstall, status, uninstall passed; personal INI retained during update; original loader restored; EXE unchanged"
+  },
+  "knownLimitation": "One upstream Linux display test a_display_is_known_by_its_own_fields crashes on Windows with 0xc0000409; reproduced on unmodified upstream 0.4.0. Host suite was rerun excluding only that test.",
+  "initialInstallerTestFailure": "Three tests initially lacked truekeys.dll beside test executable. After staging matching DLL all 17 passed.",
+  "gameplayTested": false,
+  "liveInstallationModified": false,
+  "gitActionsPerformed": false
+}
